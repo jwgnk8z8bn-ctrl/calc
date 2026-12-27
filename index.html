@@ -49,6 +49,14 @@ tr.total td{font-weight:700;border-top:2px solid var(--border);border-bottom:non
 .openrow{display:grid;grid-template-columns:1fr 70px 70px 56px 44px 40px;gap:6px;align-items:center;margin-bottom:6px}
 .openrow input,.openrow select{padding:8px;font-size:15px}
 .oplbl{font-size:13px;color:var(--muted);grid-column:1/-1}
+.oplbl.lft{grid-column:1/span 2;text-align:left}
+.mpp{font-size:13px;color:var(--accent);text-align:right;white-space:nowrap}
+.matparams{font-size:14px}
+.matparams td{padding:3px 4px;vertical-align:middle}
+.matparams input{width:64px;padding:6px;font-size:15px;text-align:right}
+.advrow{display:grid;grid-template-columns:1fr 110px 36px;gap:6px;align-items:center;margin-bottom:6px}
+.advrow input{padding:8px;font-size:15px}
+@media(max-width:520px){.advrow{grid-template-columns:1fr 90px 36px}}
 @media(max-width:520px){.openrow{grid-template-columns:1fr 62px 62px 50px 40px 36px}.grid2{grid-template-columns:1fr}}
 .empty{color:var(--muted);font-size:14px;padding:10px 0}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;background:#243b53;color:#fff;padding:10px 18px;border-radius:24px;font-size:14px;opacity:0;transition:opacity .3s;pointer-events:none;z-index:10}
@@ -94,25 +102,26 @@ function num(v){var n=parseFloat(String(v==null?'':v).replace(',','.'));return i
 function fmt(n,d){if(!isFinite(n))n=0;return n.toLocaleString('ru-RU',{maximumFractionDigits:(d==null?2:d)})}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]})}
 function load(){try{S=JSON.parse(localStorage.getItem('otdelka-calc')||'null')}catch(e){S=null}
- if(!S||!S.objects)S={objects:[],view:'list',active:null,activeFloor:null,activeRoom:null,
+ if(!S||!S.objects)S={objects:[],trash:[],view:'list',active:null,activeFloor:null,activeRoom:null,
   mat:{rollLen:10,rollW:1.06,rollReserve:10,puttyKg:1.2,bagKg:20,sheetsPerRoll:3}};
  migrate();
 }
 function migrate(){
- if(S.ver==='2.1')return;
- S.ver='2.1';
+ if(!S.trash)S.trash=[];
  S.objects.forEach(function(o){
   if(!o.custom)o.custom=[];
+  if(!o.advances)o.advances=[];
   o.floors.forEach(function(f){f.rooms.forEach(function(r){
    r.slopes=r.slopes||[];r.cwQty=r.cwQty||{};
    (r.openings||[]).forEach(function(op){
-    if(op.sl)r.slopes.push({name:op.type||'',h:num(op.h),w:num(op.w),count:num(op.count)||1});
+    if(op.sl){r.slopes.push({name:op.type||'',h:num(op.h),w:num(op.w),count:num(op.count)||1});
+     r.works=r.works||{};r.works.slopes=true}
     delete op.sl;
     if(!op.kind)op.kind=(String(op.type||'').indexOf('Двер')===0)?'door':'win';
    });
   })});
  });
- save();
+ if(S.ver!=='2.2'){S.ver='2.2';save()}
 }
 function save(){try{localStorage.setItem('otdelka-calc',JSON.stringify(S))}catch(e){toast('Не удалось сохранить')}}
 function toast(t){var el=document.getElementById('toast');el.textContent=t;el.classList.add('on');setTimeout(function(){el.classList.remove('on')},2500)}
@@ -126,7 +135,8 @@ function calcRoom(r){
   if(o.kind==='door')pl-=num(o.w)*c});
  if(pl<0)pl=0;
  (r.slopes||[]).forEach(function(o){var c=Math.max(1,num(o.count)||1);op+=(2*num(o.h)+num(o.w))*c});
- return{P:P,wall:Math.max(0,P*H-oa),oa:oa,op:op,sk:pl,corners:(num(r.cin)||0)+(num(r.cout)||0)};
+ var wall=Math.max(0,P*H-oa);
+ return{P:P,wall:wall,area:wall,oa:oa,op:op,sl:op,sk:pl,corners:(num(r.cin)||0)+(num(r.cout)||0)};
 }
 function qtyFor(r,key,unit,c){
  if(r.cwQty&&r.cwQty[key]!=null&&r.cwQty[key]!=='')return num(r.cwQty[key]);
@@ -168,36 +178,70 @@ function objTotals(o){
 function newObject(){var o={id:uid(),name:'',address:'',type:'',rates:{},floors:[],custom:[]};S.objects.unshift(o);S.active=o.id;S.view='obj';save();render()}
 function newFloor(){var o=getObject();var f={id:uid(),name:'Этаж '+(o.floors.length+1),rooms:[]};o.floors.push(f);save();render()}
 function newRoom(fid){var f=null;getObject().floors.forEach(function(x){if(x.id===fid)f=x});
- var r={id:uid(),name:'Помещение',L:'',W:'',H:'',cin:4,cout:0,openings:[],works:{}};
+ var r={id:uid(),name:'Помещение',L:'',W:'',H:'',cin:4,cout:0,openings:[],slopes:[],works:{}};
  f.rooms.push(r);S.activeFloor=fid;S.activeRoom=r.id;S.view='room';save();render()}
 
 function el(id){return document.getElementById(id)}
 function render(){
  var app=el('app');
  if(S.view==='list')app.innerHTML=scrList();
+ else if(S.view==='closed')app.innerHTML=scrClosed();
+ else if(S.view==='trash')app.innerHTML=scrTrash();
  else if(S.view==='obj')app.innerHTML=scrObj();
  else app.innerHTML=scrRoom();
 }
 function scrList(){
- var h='<h2>Объекты</h2><div class="row"><button class="btn p" data-act="newObj">+ Новый объект</button></div>';
- if(!S.objects.length)h+='<div class="card empty">Пока пусто. Нажмите «Новый объект» — задайте адрес, добавьте этажи и помещения.</div>';
- S.objects.forEach(function(o){
-  var t=objTotals(o);
+ var closed=S.objects.filter(function(o){return o.closed});
+ var open=S.objects.filter(function(o){return !o.closed});
+ var h='<h2>Объекты</h2><div class="row"><button class="btn p" data-act="newObj">+ Новый объект</button></div>'+
+  '<div class="row"><button class="btn" data-act="openClosed">📁 Закрытые объекты'+(closed.length?' ('+closed.length+')':'')+'</button>'+
+  '<button class="btn" data-act="openTrash">🗑 Удалённые'+((S.trash||[]).length?' ('+S.trash.length+')':'')+'</button></div>';
+ if(!open.length)h+='<div class="card empty">Пока пусто. Нажмите «Новый объект» — задайте адрес, добавьте этажи и помещения.</div>';
+ open.forEach(function(o){
+  var t=objTotals(o),av=advTotal(o);
   h+='<div class="objcard"><div class="t" data-act="openObj" data-id="'+o.id+'">'+(esc(o.name)||'Без названия')+'</div>'+
    '<div class="m">'+(esc(o.address)||'адрес не указан')+(o.type?' · '+esc(o.type):'')+'</div>'+
-   '<div class="m">Помещений: '+t.roomsN+' · Итого: '+fmt(t.total,0)+' ₽</div>'+
+   '<div class="m">Помещений: '+t.roomsN+' · Итого: '+fmt(t.total,0)+' ₽'+(av>0?' · Аванс: '+fmt(av,0)+' ₽':'')+'</div>'+
    '<div class="row" style="margin-top:8px"><button class="btn sm p" data-act="openObj" data-id="'+o.id+'">Открыть</button>'+
    '<button class="btn sm d" data-act="delObj" data-id="'+o.id+'">Удалить</button></div></div>';
+ });
+ return h;
+}
+function scrClosed(){
+ var closed=S.objects.filter(function(o){return o.closed});
+ var h='<button class="back" data-act="toList">← Объекты</button><h2>Закрытые объекты</h2>';
+ if(!closed.length)h+='<div class="card empty">Здесь будут объекты, которые вы закроете кнопкой «Закрыть объект (сдан)» на его странице. Все расчёты сохраняются полностью.</div>';
+ closed.forEach(function(o){
+  var t=objTotals(o);
+  h+='<div class="objcard"><div class="t" data-act="openObj" data-id="'+o.id+'">'+(esc(o.name)||'Без названия')+'</div>'+
+   '<div class="m">'+(esc(o.address)||'адрес не указан')+'</div>'+
+   '<div class="m">Итого: '+fmt(t.total,0)+' ₽ · Аванс: '+fmt(advTotal(o),0)+' ₽</div>'+
+   '<div class="row" style="margin-top:8px"><button class="btn sm p" data-act="openObj" data-id="'+o.id+'">Открыть</button>'+
+   '<button class="btn sm" data-act="reopenObj" data-id="'+o.id+'">↩ Вернуть в работу</button>'+
+   '<button class="btn sm d" data-act="delObj" data-id="'+o.id+'">Удалить</button></div></div>';
+ });
+ return h;
+}
+function scrTrash(){
+ var trash=S.trash||[];
+ var h='<button class="back" data-act="toList">← Объекты</button><h2>Удалённые объекты</h2>';
+ if(!trash.length)h+='<div class="card empty">Корзина пуста. Объекты, удалённые с главного экрана, попадают сюда — их можно вернуть или удалить окончательно.</div>';
+ trash.forEach(function(o){
+  h+='<div class="objcard"><div class="t">'+(esc(o.name)||'Без названия')+'</div>'+
+   '<div class="m">'+(esc(o.address)||'адрес не указан')+'</div>'+
+   '<div class="row" style="margin-top:8px"><button class="btn sm p" data-act="restoreObj" data-id="'+o.id+'">↩ Восстановить</button>'+
+   '<button class="btn sm d" data-act="purgeObj" data-id="'+o.id+'">Удалить окончательно</button></div></div>';
  });
  return h;
 }
 function scrObj(){
  var o=getObject();if(!o){S.view='list';return scrList()}
  var t=objTotals(o);
- var h='<button class="back" data-act="toList">← Объекты</button>'+
+ var h='<button class="back" data-act="'+(o.closed?'openClosed':'toList')+'">← '+(o.closed?'Закрытые объекты':'Объекты')+'</button>'+
  '<div class="card"><label class="f">Название объекта</label><input type="text" data-field="name" value="'+esc(o.name)+'" placeholder="Например: ЖК «Солнечный», кв. 45">'+
  '<label class="f">Адрес</label><input type="text" data-field="address" value="'+esc(o.address)+'" placeholder="Улица, дом, квартира">'+
  '<label class="f">Что за объект</label><input type="text" data-field="type" value="'+esc(o.type)+'" placeholder="Квартира / офис / коттедж"></div>';
+ h+='<div class="row"><button class="btn sm" data-act="'+(o.closed?'reopenObj':'closeObj')+'" data-id="'+o.id+'">'+(o.closed?'↩ Вернуть в работу':'Закрыть объект (сдан)')+'</button></div>';
  h+='<h2>Цены за работы <span class="small muted">(укажите свои)</span></h2><div class="card"><table><tr><th>Работа</th><th class="num">Цена</th><th></th></tr>';
  WORKS.forEach(function(w){h+='<tr><td>'+w.name+', <span class="muted">₽/'+w.unit+'</span></td><td class="num"><input type="number" inputmode="decimal" min="0" step="1" style="width:90px;text-align:right" data-rate="'+w.key+'" value="'+(o.rates[w.key]==null?'':o.rates[w.key])+'" placeholder="0"></td><td></td></tr>'});
  (o.custom||[]).forEach(function(cw){h+='<tr><td>'+esc(cw.name)+', <span class="muted">₽/'+cw.unit+'</span></td><td class="num"><input type="number" inputmode="decimal" min="0" step="1" style="width:90px;text-align:right" data-rate="'+cw.id+'" value="'+(o.rates[cw.id]==null?'':o.rates[cw.id])+'" placeholder="0"></td><td class="num"><button class="btn sm d" data-act="delCW" data-id="'+cw.id+'">✕</button></td></tr>'});
@@ -212,12 +256,13 @@ function scrObj(){
   f.rooms.forEach(function(r){
    var c=calcRoom(r);
    h+='<div class="roomline" data-act="openRoom" data-id="'+f.id+'" data-rid="'+r.id+'"><span class="nm">'+(esc(r.name)||'Помещение')+'</span>'+
-    '<span class="q">стены: '+fmt(c.wall,1)+' м² · плинтус: '+fmt(c.sk,1)+' м.п.</span>'+
+    '<span class="q">стены: '+fmt(c.wall,1)+' м² · плинтус: '+fmt(c.sk,1)+' · откосы: '+fmt(c.op,1)+' м.п.</span>'+
     '<span class="money" data-rmoney="'+r.id+'">'+fmt(roomMoney(o,r),0)+' ₽</span></div>';
   });
   h+='</div>';
  });
  h+='<div class="row"><button class="btn p" data-act="newFloor">+ Этаж</button></div>';
+ h+=advSection(o);
  h+='<h2>Итог по объекту</h2><div class="card" id="obj-totals">'+totalsHtml(o,t)+'</div>'+
  '<div class="row"><button class="btn p" data-act="xls">Скачать Excel (.xls)</button>'+
  '<button class="btn" data-act="txt">Скачать текстом</button></div>';
@@ -230,19 +275,17 @@ function totalsHtml(o,t){
  (o.custom||[]).forEach(function(cw){var x=t.cm[cw.id];
   if(x.qty>0||num(o.rates[cw.id])>0)h+='<tr><td>'+esc(cw.name)+', <span class="muted">'+cw.unit+'</span></td><td class="num">'+fmt(x.qty,2)+'</td><td class="num">'+fmt(num(o.rates[cw.id]),0)+'</td><td class="num">'+fmt(x.cost,0)+' ₽</td></tr>'});
  h+='<tr class="total"><td>Итого</td><td></td><td></td><td class="num">'+fmt(t.total,0)+' ₽</td></tr></table>';
- h+='<h3>Материалы</h3><table><tr><td>Обои (рулон '+fmt(S.mat.rollLen,2)+' м × '+fmt(S.mat.rollW,2)+' м, запас '+fmt(S.mat.rollReserve,0)+'%)</td><td class="num">'+t.rolls+' рул.</td></tr>'+
- '<tr><td>Шпаклёвка (расход '+fmt(S.mat.puttyKg,2)+' кг/м², мешок '+fmt(S.mat.bagKg,0)+' кг)</td><td class="num">'+t.bags+' меш.</td></tr></table>';
+ h+='<h3>Материалы</h3><table><tr><td>Обои (рулон '+fmt(S.mat.rollLen,2)+' м × '+fmt(S.mat.rollW,2)+' м, запас '+fmt(S.mat.rollReserve,0)+'%)</td><td class="num" id="m-rolls">'+t.rolls+' рул.</td></tr>'+
+ '<tr><td>Шпаклёвка (расход '+fmt(S.mat.puttyKg,2)+' кг/м², мешок '+fmt(S.mat.bagKg,0)+' кг)</td><td class="num" id="m-bags">'+t.bags+' меш.</td></tr></table>';
  var hasPat=false;
  o.floors.forEach(function(f){f.rooms.forEach(function(r){if(r.works&&r.works.wallpaper&&r.pattern)hasPat=true})});
  if(hasPat)h+='<div class="small muted" style="margin-top:6px">В помещениях с обоями с рисунком учтено: '+fmt(S.mat.sheetsPerRoll,0)+' полн. листов с рулона.</div>';
- h+='<h3>Параметры материалов <span class="small muted">(подправьте под свои)</span></h3><div class="grid2">'+
- '<div><label class="f">Рулон обоев: длина, м</label><input type="number" inputmode="decimal" step="0.01" data-m="rollLen" value="'+S.mat.rollLen+'"></div>'+
- '<div><label class="f">Рулон обоев: ширина, м</label><input type="number" inputmode="decimal" step="0.01" data-m="rollW" value="'+S.mat.rollW+'"></div>'+
- '<div><label class="f">Запас на обои, %</label><input type="number" inputmode="decimal" step="1" data-m="rollReserve" value="'+S.mat.rollReserve+'"></div>'+
- '<div><label class="f">Шпаклёвка: расход, кг/м²</label><input type="number" inputmode="decimal" step="0.1" data-m="puttyKg" value="'+S.mat.puttyKg+'"></div>'+
- '<div><label class="f">Мешок шпаклёвки, кг</label><input type="number" inputmode="decimal" step="1" data-m="bagKg" value="'+S.mat.bagKg+'"></div>'+
- '<div><label class="f">Обои с рисунком: полн. листов с рулона</label><input type="number" inputmode="numeric" step="1" min="1" data-m="sheetsPerRoll" value="'+S.mat.sheetsPerRoll+'"></div>'+
- '</div>';
+ h+='<h3>Параметры материалов <span class="small muted">(подправьте под свои)</span></h3><table class="matparams">'+
+ '<tr><td>Рулон обоев: длина × ширина, м</td><td class="num"><input type="number" inputmode="decimal" step="0.01" data-m="rollLen" value="'+S.mat.rollLen+'"> × <input type="number" inputmode="decimal" step="0.01" data-m="rollW" value="'+S.mat.rollW+'"></td></tr>'+
+ '<tr><td>Запас на обои</td><td class="num"><input type="number" inputmode="decimal" step="1" data-m="rollReserve" value="'+S.mat.rollReserve+'"> %</td></tr>'+
+ '<tr><td>Шпаклёвка: расход, кг/м² · мешок, кг</td><td class="num"><input type="number" inputmode="decimal" step="0.1" data-m="puttyKg" value="'+S.mat.puttyKg+'"> · <input type="number" inputmode="decimal" step="1" data-m="bagKg" value="'+S.mat.bagKg+'"></td></tr>'+
+ '<tr><td>Обои с рисунком: полн. листов с рулона</td><td class="num"><input type="number" inputmode="numeric" step="1" min="1" data-m="sheetsPerRoll" value="'+S.mat.sheetsPerRoll+'"> шт</td></tr>'+
+ '</table>';
  return h;
 }
 function scrRoom(){
@@ -279,13 +322,14 @@ function scrRoom(){
  OPEN_TPL.forEach(function(t,i){h+='<option value="'+i+'">'+t.label+'</option>'});
  h+='</select></div></div>';
  h+='<h2>Откосы</h2><div class="card">'+
- '<div class="small muted" style="margin-bottom:6px">Откос = 2 × высота + ширина (две стороны + верх), в погонных метрах. Пример: окно 1,4 × 1,5 → 1,5 × 2 + 1,4 = 4,4 м.п.</div>';
+ '<div class="small muted" style="margin-bottom:6px">Откос = 2 × высота + ширина (две стороны + верх), в погонных метрах. Пример: окно 1,4 × 1,5 → 1,5 × 2 + 1,4 = 4,4 м.п. Свои размеры впишите прямо в строке.</div>'+
+ '<div class="openrow"><span class="oplbl lft">Название</span><span class="oplbl" style="text-align:left">Ширина, м</span><span class="oplbl">Высота, м</span><span class="oplbl">Шт</span><span class="oplbl">м.п.</span><span class="oplbl"></span></div>';
  (r.slopes||[]).forEach(function(op,i){
   h+='<div class="openrow"><input type="text" data-sl="name" data-i="'+i+'" placeholder="Название (необязательно)" value="'+esc(op.name||'')+'">'+
   '<input type="number" inputmode="decimal" step="0.01" data-sl="w" data-i="'+i+'" value="'+esc(op.w)+'">'+
   '<input type="number" inputmode="decimal" step="0.01" data-sl="h" data-i="'+i+'" value="'+esc(op.h)+'">'+
   '<input type="number" inputmode="numeric" step="1" min="1" data-sl="count" data-i="'+i+'" value="'+esc(op.count||1)+'">'+
-  '<span></span>'+
+  '<span class="mpp">'+fmt((2*num(op.h)+num(op.w))*Math.max(1,num(op.count)||1),2)+'</span>'+
   '<button class="btn sm d" data-act="delSlope" data-i="'+i+'">✕</button></div>';
  });
  h+='<div class="row" style="margin-top:8px"><select id="add-slope"><option value="">+ Добавить откос…</option>';
@@ -339,6 +383,20 @@ function refreshRoomMoney(o){
   if(s)s.textContent=fmt(roomMoney(o,r),0)+' ₽';
  })});
 }
+function advTotal(o){var s=0;(o.advances||[]).forEach(function(a){s+=num(a.amount)});return s}
+function getObjById(id){for(var i=0;i<S.objects.length;i++)if(S.objects[i].id===id)return S.objects[i];return null}
+function advSection(o){
+ var h='<h2>Аванс</h2><div class="card">'+
+ '<div class="small muted" style="margin-bottom:6px">Полученные авансы: впишите дату и сумму — суммы сложатся в итог.</div>';
+ (o.advances||[]).forEach(function(a,i){
+  h+='<div class="advrow"><input type="text" placeholder="Дата (напр. 13-нояб.)" data-adv="date" data-i="'+i+'" value="'+esc(a.date||'')+'">'+
+  '<input type="number" inputmode="decimal" step="0.01" placeholder="Сумма, ₽" data-adv="amount" data-i="'+i+'" value="'+esc(a.amount==null?'':a.amount)+'">'+
+  '<button class="btn sm d" data-act="delAdv" data-i="'+i+'">✕</button></div>';
+ });
+ h+='<div class="row" style="margin-top:8px"><button class="btn sm p" data-act="addAdv">+ Добавить аванс</button></div>'+
+ '<div class="big" id="adv-total" style="margin-top:8px">Получено аванс: '+fmt(advTotal(o),0)+' ₽</div></div>';
+ return h;
+}
 function download(blob,name){var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},500)}
 function exportXls(){
  var o=getObject();if(!o)return;var t=objTotals(o);
@@ -349,6 +407,10 @@ function exportXls(){
  WORKS.forEach(function(w){var x=t.t[w.key];if(x.qty>0||num(o.rates[w.key])>0)rows.push('<tr><td>'+w.name+'</td><td>'+fmt(x.qty,2)+'</td><td>'+w.unit+'</td><td>'+fmt(num(o.rates[w.key]),2)+'</td><td>'+fmt(x.cost,0)+'</td></tr>')});
  (o.custom||[]).forEach(function(cw){var x=t.cm[cw.id];if(x.qty>0||num(o.rates[cw.id])>0)rows.push('<tr><td>'+esc(cw.name)+'</td><td>'+fmt(x.qty,2)+'</td><td>'+cw.unit+'</td><td>'+fmt(num(o.rates[cw.id]),2)+'</td><td>'+fmt(x.cost,0)+'</td></tr>')});
  rows.push('<tr><td colspan="4"><b>Итого</b></td><td><b>'+fmt(t.total,0)+'</b></td></tr>');
+ if(advTotal(o)>0){
+  (o.advances||[]).forEach(function(a){if(num(a.amount))rows.push('<tr><td>Аванс'+(a.date?' '+esc(a.date):'')+'</td><td colspan="3"></td><td>'+fmt(a.amount,0)+'</td></tr>')});
+  rows.push('<tr><td colspan="4"><b>Получено аванс</b></td><td><b>'+fmt(advTotal(o),0)+'</b></td></tr>');
+ }
  rows.push('<tr><td colspan="5"><b>Помещения</b></td></tr>');
  rows.push('<tr><td><b>Этаж</b></td><td><b>Помещение</b></td><td><b>Стены, м²</b></td><td><b>Плинтус, м.п.</b></td><td><b>Откосы, м.п.</b></td></tr>');
  o.floors.forEach(function(fl){fl.rooms.forEach(function(r){var c=calcRoom(r);rows.push('<tr><td>'+esc(fl.name)+'</td><td>'+esc(r.name)+'</td><td>'+fmt(c.wall,2)+'</td><td>'+fmt(c.sk,2)+'</td><td>'+fmt(c.op,2)+'</td></tr>')})});
@@ -369,6 +431,10 @@ function exportTxt(){
  WORKS.forEach(function(w){var x=t.t[w.key];if(x.qty>0)L.push('  '+w.name+': '+fmt(x.qty,2)+' '+w.unit+' × '+fmt(num(o.rates[w.key]),0)+' ₽ = '+fmt(x.cost,0)+' ₽')});
  (o.custom||[]).forEach(function(cw){var x=t.cm[cw.id];if(x.qty>0)L.push('  '+cw.name+': '+fmt(x.qty,2)+' '+cw.unit+' × '+fmt(num(o.rates[cw.id]),0)+' ₽ = '+fmt(x.cost,0)+' ₽')});
  L.push('  ИТОГО: '+fmt(t.total,0)+' ₽');
+ if(advTotal(o)>0){
+  (o.advances||[]).forEach(function(a){if(num(a.amount))L.push('  Аванс '+(a.date||'без даты')+': '+fmt(a.amount,0)+' ₽')});
+  L.push('  ПОЛУЧЕНО АВАНС: '+fmt(advTotal(o),0)+' ₽');
+ }
  L.push('');L.push('ПОМЕЩЕНИЯ:');
  o.floors.forEach(function(fl){L.push(' '+fl.name+':');
   fl.rooms.forEach(function(r){var c=calcRoom(r);L.push('   • '+r.name+': стены '+fmt(c.wall,2)+' м², плинтус '+fmt(c.sk,2)+' м.п., уголки '+fmt(c.corners,0)+' шт, откосы '+fmt(c.op,2)+' м.п. — '+fmt(roomMoney(o,r),0)+' ₽')})});
@@ -382,7 +448,15 @@ document.addEventListener('click',function(e){
  var act=b.dataset.act,id=b.dataset.id;
  if(act==='newObj')newObject();
  else if(act==='openObj'){S.active=id;S.view='obj';save();render()}
- else if(act==='delObj'){if(confirm('Удалить объект со всеми расчётами?')){S.objects=S.objects.filter(function(x){return x.id!==id});save();render()}}
+ else if(act==='delObj'){if(confirm('Убрать объект в «Удалённые»? Вернуть можно оттуда же — на главном экране.')){var od=getObjById(id);if(od){S.objects=S.objects.filter(function(x){return x.id!==id});S.trash=S.trash||[];S.trash.unshift(od);save();render()}}}
+ else if(act==='openClosed'){S.view='closed';save();render()}
+ else if(act==='openTrash'){S.view='trash';save();render()}
+ else if(act==='closeObj'){if(confirm('Закрыть объект? Он перейдёт в раздел «Закрытые объекты», все расчёты сохранятся.')){var oz=getObjById(id);if(oz){oz.closed=true;S.view='closed';save();render()}}}
+ else if(act==='reopenObj'){var or3=getObjById(id);if(or3)or3.closed=false;if(S.view==='closed')S.view='list';save();render()}
+ else if(act==='restoreObj'){var oq=(S.trash||[]).filter(function(x){return x.id===id})[0];if(oq){S.trash=S.trash.filter(function(x){return x.id!==id});S.objects.unshift(oq);S.view='list';save();render()}}
+ else if(act==='purgeObj'){if(confirm('Удалить объект окончательно? Вернуть его будет нельзя.')){S.trash=(S.trash||[]).filter(function(x){return x.id!==id});save();render()}}
+ else if(act==='addAdv'){var oa2=getObject();oa2.advances=oa2.advances||[];oa2.advances.push({date:'',amount:''});save();render()}
+ else if(act==='delAdv'){var oa3=getObject();oa3.advances.splice(+b.dataset.i,1);save();render()}
  else if(act==='toList'){S.view='list';save();render()}
  else if(act==='newFloor')newFloor();
  else if(act==='delFloor'){if(confirm('Удалить этаж со всеми помещениями?')){var o=getObject();o.floors=o.floors.filter(function(x){return x.id!==id});save();render()}}
@@ -408,7 +482,13 @@ document.addEventListener('input',function(e){
  if(el2.dataset.field&&S.view==='room'){var o6=getObject(),f6=getFloor(o6),r6=getRoom(o6,f6);
   r6[el2.dataset.field]=(el2.dataset.field==='name')?el2.value:num(el2.value);save();
   el('room-results').innerHTML=roomResultsHtml(o6,r6,calcRoom(r6));return}
- if(el2.dataset.m){S.mat[el2.dataset.m]=num(el2.value);save();var o7=getObject();if(o7)el('obj-totals').innerHTML=totalsHtml(o7,objTotals(o7));return}
+ if(el2.dataset.sl){var oS=getObject(),fS=getFloor(oS),rS=getRoom(oS,fS);var k=+el2.dataset.i,sp2=el2.dataset.sl;
+  rS.slopes[k][sp2]=(sp2==='name')?el2.value:num(el2.value);save();
+  var rowS=el2.closest('.openrow'),mp=rowS&&rowS.querySelector('.mpp');
+  if(mp)mp.textContent=fmt((2*num(rS.slopes[k].h)+num(rS.slopes[k].w))*Math.max(1,num(rS.slopes[k].count)||1),2);
+  el('room-results').innerHTML=roomResultsHtml(oS,rS,calcRoom(rS));return}
+ if(el2.dataset.m){S.mat[el2.dataset.m]=num(el2.value);save();var o7=getObject();if(o7){var t7=objTotals(o7);var m1=el('m-rolls'),m2=el('m-bags');if(m1)m1.textContent=t7.rolls+' рул.';if(m2)m2.textContent=t7.bags+' меш.'}return}
+ if(el2.dataset.adv){var oB=getObject();oB.advances=oB.advances||[];oB.advances[+el2.dataset.i][el2.dataset.adv]=el2.value;save();var at=el('adv-total');if(at)at.textContent='Получено аванс: '+fmt(advTotal(oB),0)+' ₽';return}
  if(el2.dataset.cwq){var o9=getObject(),f9=getFloor(o9),r9=getRoom(o9,f9);r9.cwQty=r9.cwQty||{};r9.cwQty[el2.dataset.cwq]=el2.value;save();
   el('room-results').innerHTML=roomResultsHtml(o9,r9,calcRoom(r9));return}
 });
@@ -417,6 +497,7 @@ document.addEventListener('change',function(e){
  if(el2.dataset.work){var o=getObject(),f=getFloor(o),r=getRoom(o,f);r.works=r.works||{};r.works[el2.dataset.work]=el2.checked;save();render();return}
  if(el2.dataset.pat){var o8=getObject(),f8=getFloor(o8),r8=getRoom(o8,f8);r8.pattern=el2.checked;save();render();return}
  if(el2.id==='add-open'&&el2.value!==''){addOpening(el2.value);return}
+ if(el2.id==='add-slope'&&el2.value!==''){addSlope(el2.value);return}
  if(el2.dataset.op){var o5=getObject(),f5=getFloor(o5),r5=getRoom(o5,f5);var i=+el2.dataset.i,p=el2.dataset.op;
   r5.openings[i][p]=(p==='kind')?el2.value:num(el2.value);save();render();return}
  if(el2.dataset.sl){var oA=getObject(),fA=getFloor(oA),rA=getRoom(oA,fA);var j=+el2.dataset.i,sp=el2.dataset.sl;
